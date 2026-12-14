@@ -63,7 +63,7 @@ The available keywords are:
 | Keyword       | Type          |Meaning        | Default value  |
 |:-------------:|:-------------:|:-------------:|:--------------:|
 | `nitmax`      | `Integer` | Maximum number of iterations allowed. | `100` |
-| `nfevalmax`   | `Integer` | Maximum number of function evaluations allowed. | `1000` |
+| `nfevalmax`   | `Integer` | Maximum number of function evaluations allowed, counting the evaluation at the initial point. This limit is never exceeded. | `1000` |
 | `eps`         | `eltype(x)` | Convergence criteria for the projected gradient norm. | `1e-5` |
 | `m`           | `Integer` | Number of non-monotone search steps.  | `10` |
 |    |  | |  |

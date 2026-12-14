@@ -155,27 +155,9 @@ function spgbox!(
     # Number of variables
     n = length(x)
 
-    # Initialize auxiliary variables if not provided
-    if isnothing(vaux)
-        m = isnothing(m) ? 10 : m
-        vaux=VAux(x, (isnothing(func_only) ? fg!(similar(x), x) : func_only(x)); m)
-    else
-        if !isnothing(m)
-            length(vaux.fprev) == m || throw(DimensionMismatch("Auxiliar vector `fprev` of VAux must be of length `m`"))
-        end
-        m = length(vaux.fprev)
-    end
-
-    # Auxiliary arrays (associate names and check dimensions)
-    g = vaux.g
-    xn = vaux.xn
-    gn = vaux.gn
-    fprev = vaux.fprev
-    length(g) == n || throw(DimensionMismatch("Auxiliar gradient vector `g` must be of the same length as `x`"))
-    length(xn) == n || throw(DimensionMismatch("Auxiliar vector `xn` must be of the same length as `x`"))
-    length(gn) == n || throw(DimensionMismatch("Auxiliar vector `gn` must be of the same length as `x`"))
-
-    # Check if bounds are defined, project or not the initial point on them
+    # Check if bounds are defined, project or not the initial point on them.
+    # This is done before any evaluation of the objective function, such that
+    # the function is never evaluated at an infeasible initial point.
     if !isnothing(lower)
         length(lower) == n || throw(DimensionMismatch("Lower bound vector `lower` must be of the same length than x, got: $(length(lower))"))
         if project_x0
@@ -196,7 +178,7 @@ function spgbox!(
             @. x = min(x, upper)
         else
             for i in eachindex(x, upper)
-                if x[i] > lower[i]
+                if x[i] > upper[i]
                     throw(ArgumentError(
                         " Initial value of variable $i greater than upper bound, and `project_x0` is set to `false`. ",
                     ))
@@ -205,12 +187,38 @@ function spgbox!(
         end
     end
 
+    # Initialize auxiliary variables if not provided. The gradient array is allocated
+    # here and reused for the initial evaluation below, so that the objective function
+    # is not evaluated an extra, uncounted time only to obtain the type of its output.
+    if isnothing(vaux)
+        m = isnothing(m) ? 10 : m
+        g = similar(x)
+        fcurrent = fg!(g, x)
+        vaux = VAux(x, fcurrent; m, g)
+    else
+        if !isnothing(m)
+            length(vaux.fprev) == m || throw(DimensionMismatch("Auxiliar vector `fprev` of VAux must be of length `m`"))
+        end
+        m = length(vaux.fprev)
+        g = vaux.g
+        length(g) == n || throw(DimensionMismatch("Auxiliar gradient vector `g` must be of the same length as `x`"))
+        fcurrent = fg!(g, x)
+    end
+
+    # Number of function evaluations: the initial point was evaluated above
+    nfeval = 1
+
+    # Auxiliary arrays (associate names and check dimensions)
+    xn = vaux.xn
+    gn = vaux.gn
+    fprev = vaux.fprev
+    length(xn) == n || throw(DimensionMismatch("Auxiliar vector `xn` must be of the same length as `x`"))
+    length(gn) == n || throw(DimensionMismatch("Auxiliar vector `gn` must be of the same length as `x`"))
+
     # Iteration counter
     nit = 0
 
-    # Objective function and gradient at initial point
-    nfeval = 1
-    fcurrent = fg!(g, x)
+    # Projected gradient norm at the initial point
     gnorm = pr_gradnorm(g, x, lower, upper)
     gnorm <= eps && return SPGBoxResult(x, fcurrent, gnorm, nit, nfeval, 0, false)
 
@@ -245,13 +253,14 @@ function spgbox!(
 
         compute_xn!(xn, x, tspg, g, lower, upper)
 
-        lsfeval, fn =
+        lsfeval, fn, nfeval_exceeded =
             safequad_ls(xn, gn, x, g, fcurrent, tspg, fref, nfevalmax - nfeval, iprint, func_only, fg!, lower, upper)
+        nfeval += lsfeval
 
-        if lsfeval < 0
-            return SPGBoxResult(x, fcurrent, gnorm, nit, nfeval - lsfeval, 2, false)
-        else
-            nfeval += lsfeval
+        # Maximum number of function evaluations reached: `x`, `fcurrent` and `gnorm`
+        # still refer to the last accepted point, as the trial point was not evaluated.
+        if nfeval_exceeded
+            return SPGBoxResult(x, fcurrent, gnorm, nit, nfeval, 2, false)
         end
 
         # Trial point accepted
@@ -322,10 +331,12 @@ function safequad_ls(
         gtd += (xn[i] - x[i]) * g[i]
     end
 
-    # Compute function values at initial point
+    # Compute function values at initial point. The budget is always checked before
+    # the evaluation, so that `nfevalmax` is never exceeded.
+    nfeval = 0
+    nfeval >= nfevalmax && return nfeval, fcurrent, true
     fn = fg!(gn, xn)
     nfeval = 1
-    nfeval > nfevalmax && return -nfeval, fn
 
     alpha, trials = one_T, 0
     while true
@@ -341,13 +352,13 @@ function safequad_ls(
                 println(" xn = ", xn[begin], " ... ", xn[end])
                 println(" f[end] = ", fn, " fref = ", fref)
             end
+            nfeval >= nfevalmax && return nfeval, fn, true
             if !isnothing(func_only)
                 fn = func_only(xn)
             else
                 fn = fg!(gn, xn)
             end
             nfeval += 1
-            nfeval > nfevalmax && return -nfeval, fn
         end
 
         # If the point is not acceptable
@@ -366,15 +377,15 @@ function safequad_ls(
         else
             # Update the gradient at the accepted point, if necessary
             if trials > 1 && !isnothing(func_only)
+                nfeval >= nfevalmax && return nfeval, fn, true
                 fn = fg!(gn, xn)
                 nfeval += 1
-                nfeval > nfevalmax && return -nfeval, fn
             end
             break
         end
     end
 
-    return nfeval, fn
+    return nfeval, fn, false
 end
 
 """

@@ -1,5 +1,5 @@
 """ 
-    Vaux(x, fx; m=10)
+    VAux(x, fx; m=10, g=similar(x))
 
 A structure to store the auxiliary variables for the optimization algorithms.
 
@@ -7,7 +7,8 @@ It must be initialized with the current point `x`, and a value `fx` of the same
 type of the output of the objective function. 
 
 Optionally, the number of previous function values to store can be set with the
-`m` keyword argument.
+`m` keyword argument, and an array to be used to store the gradient can be
+provided with the `g` keyword argument.
 
 # Example
 
@@ -43,8 +44,7 @@ struct VAux{T,F}
     gn::T
     fprev::Vector{F}
 end
-function VAux(x, fx; m=10)
-    g = similar(x)
+function VAux(x, fx; m=10, g=similar(x))
     xn = similar(x)
     gn = similar(x)
     fprev = [ zero(fx) for _ in 1:m ]
