@@ -5,7 +5,7 @@ SPGBox.jl Changelog
 [badge-bugfix]: https://img.shields.io/badge/BUGFIX-yellow.svg
 [badge-info]: https://img.shields.io/badge/Info-gray.svg
 
-Version 0.7.5-DEV
+Version 0.7.5
 -------------
 - ![BUGFIX][badge-bugfix] With `project_x0=false`, a feasible initial point is no longer rejected: the upper bound check compared the initial point with the *lower* bound, which rejected any point above it and raised a `MethodError` if no lower bound was given.
 - ![BUGFIX][badge-bugfix] `nfevalmax` is no longer exceeded, and the reported `nfeval` on reaching it is exact: previously the limit was checked after the trial evaluation, so `nfevalmax + 1` evaluations were performed and reported.
