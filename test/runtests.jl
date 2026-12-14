@@ -202,6 +202,77 @@ end
     @test first(nits) == 1
 end
 
+@testitem "project_x0" begin
+    using SPGBox
+    f(x) = x[1]^2 + (x[2] - 1)^2
+    g!(g, x) = (g[1] = 2 * x[1]; g[2] = 2 * (x[2] - 1); g)
+
+    # A feasible initial point must be accepted with `project_x0=false`, for every
+    # combination of bounds (the upper bound check used to compare with `lower`,
+    # which rejected feasible points and failed if no lower bound was given).
+    for bounds in (
+        (; lower=[-2.0, -2.0], upper=[2.0, 2.0]),
+        (; lower=[-2.0, -2.0]),
+        (; upper=[2.0, 2.0]),
+    )
+        local Rb = spgbox!(f, g!, [1.0, 0.5]; project_x0=false, bounds...)
+        @test Rb.ierr == 0
+        @test Rb.x ≈ [0.0, 1.0]
+    end
+
+    # An infeasible initial point is rejected, naming the bound that is violated
+    @test_throws "greater than upper bound" spgbox!(f, g!, [3.0, 0.0]; upper=[2.0, 2.0], project_x0=false)
+    @test_throws "greater than upper bound" spgbox!(f, g!, [3.0, 0.0]; lower=[-2.0, -2.0], upper=[2.0, 2.0], project_x0=false)
+    @test_throws "smaller than lower bound" spgbox!(f, g!, [-3.0, 0.0]; lower=[-2.0, -2.0], project_x0=false)
+    @test_throws "smaller than lower bound" spgbox!(f, g!, [-3.0, 0.0]; lower=[-2.0, -2.0], upper=[2.0, 2.0], project_x0=false)
+
+    # With projection (the default) the same initial points are brought into the box
+    R = spgbox!(f, g!, [3.0, 0.0]; upper=[2.0, 2.0])
+    @test R.ierr == 0
+    @test R.x ≈ [0.0, 1.0]
+
+    # The objective function is never evaluated at an infeasible point, not even at
+    # the initial point before it is projected onto the bounds
+    evaluated = Vector{Float64}[]
+    fe(x) = (push!(evaluated, copy(x)); f(x))
+    R = spgbox!(fe, g!, [-5.0, -5.0]; lower=[0.0, 0.0], upper=[10.0, 10.0])
+    @test R.ierr == 0
+    @test !isempty(evaluated)
+    @test all(x -> all(0.0 .<= x .<= 10.0), evaluated)
+end
+
+@testitem "function evaluation counting" begin
+    using SPGBox
+
+    # The reported number of function evaluations must match the number of calls to the
+    # objective function, with and without a preallocated `VAux` (the output type of the
+    # objective function used to be obtained with an extra, uncounted evaluation).
+    calls = Ref(0)
+    f(x) = (calls[] += 1; x[1]^2 + (x[2] - 1)^2)
+    g!(g, x) = (g[1] = 2 * x[1]; g[2] = 2 * (x[2] - 1); g)
+    R = spgbox!(f, g!, [10.0, 18.0])
+    @test R.ierr == 0
+    @test R.nfeval == calls[]
+    nfeval_without_vaux = R.nfeval
+    calls[] = 0
+    R = spgbox!(f, g!, [10.0, 18.0]; vaux=SPGBox.VAux([10.0, 18.0], 0.0))
+    @test R.ierr == 0
+    @test R.nfeval == calls[] == nfeval_without_vaux
+
+    # `nfevalmax` is a hard limit: it is never exceeded, and the number of evaluations
+    # reported on reaching it is exact. A linear objective bounded from below never
+    # converges, thus the limit is always the reason for stopping.
+    linear_calls = Ref(0)
+    flinear(x) = (linear_calls[] += 1; x[1])
+    glinear!(g, x) = (g[1] = one(eltype(x)); g)
+    for nfevalmax in (1, 2, 3, 10, 100)
+        linear_calls[] = 0
+        local Rl = spgbox!(flinear, glinear!, [0.0]; lower=[-1.0e6], nitmax=typemax(Int), nfevalmax)
+        @test Rl.ierr == 2
+        @test Rl.nfeval == linear_calls[] == nfevalmax
+    end
+end
+
 @testitem "Optimization.jl interface" begin
     using SPGBox
     using Optimization
@@ -252,6 +323,20 @@ end
     @test sol.retcode == ReturnCode.MaxTime
     sol = solve(prob, SPGBoxOpt(nfevalmax=1))
     @test sol.original.ierr == 2
+
+    # `maxiters` sets the iteration limit only: unless `nfevalmax` is given, the number
+    # of function evaluations is not capped at the `spgbox!` default of 1000
+    flinear(x, p) = x[1]
+    optf_linear = OptimizationFunction(flinear; grad=(g, x, p) -> (g[1] = 1.0))
+    prob_linear = OptimizationProblem(optf_linear, [0.0], nothing; lb=[-1.0e6], ub=[Inf])
+    sol = solve(prob_linear, SPGBoxOpt(); maxiters=1100)
+    @test sol.retcode == ReturnCode.MaxIters
+    @test sol.stats.iterations == 1100
+    @test sol.stats.fevals == 1101
+    # and when `nfevalmax` is given it is respected exactly
+    sol = solve(prob_linear, SPGBoxOpt(nfevalmax=50); maxiters=1100)
+    @test sol.original.ierr == 2
+    @test sol.stats.fevals == 50
 
     @test_throws ArgumentError SPGBoxOpt(nitmax=10)
     @test sprint(show, SPGBoxOpt(eps=1e-8)) == "SPGBoxOpt(eps = 1.0e-8)"

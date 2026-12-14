@@ -7,6 +7,9 @@ SPGBox.jl Changelog
 
 Version 0.7.5-DEV
 -------------
+- ![BUGFIX][badge-bugfix] With `project_x0=false`, a feasible initial point is no longer rejected: the upper bound check compared the initial point with the *lower* bound, which rejected any point above it and raised a `MethodError` if no lower bound was given.
+- ![BUGFIX][badge-bugfix] `nfevalmax` is no longer exceeded, and the reported `nfeval` on reaching it is exact: previously the limit was checked after the trial evaluation, so `nfevalmax + 1` evaluations were performed and reported.
+- ![BUGFIX][badge-bugfix] The objective function is no longer evaluated an extra, uncounted time to obtain the type of its output. That evaluation was also performed at the initial point *before* it was projected onto the bounds, thus at a possibly infeasible point. The reported `nfeval` is unchanged, and `VAux` accepts the gradient array with the new `g` keyword argument.
 
 Version 0.7.4
 -------------
